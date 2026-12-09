@@ -13,7 +13,7 @@ daemons:
 | GIL during a call | released | held for the whole call |
 | Default call timeout | 30 s (configurable) | 0 = wait forever |
 | Connections | any number of `Connection` objects | one global connection |
-| Thread safety | each connection has its own lock | none (shared context, shared buffer) |
+| Thread safety | any number of threads and connections (libubus calls serialized process-wide, waits are not) | none (one shared context; holds the GIL instead) |
 | ubusd restart | reconnects; objects and listeners restored | connection stays dead |
 | Object id lookup | cached (one round trip per call) | looked up on every call (two) |
 | Data conversion | blobmsg ⇄ Python directly | via JSON text both ways (`%lf` keeps 6 decimals) |
