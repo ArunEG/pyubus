@@ -2,10 +2,14 @@
  * pyubus._ubus - native libubus bindings for Python.
  *
  * Locking: each Connection owns one libubus context guarded by a recursive
- * mutex. A thread never blocks on that mutex while holding the GIL
- * (conn_lock() drops the GIL first), and libubus callbacks never run Python:
- * events and method invocations are copied into a queue and dispatched by
- * loop() with the GIL held, outside the mutex.
+ * mutex. libubus also shares state between all contexts of a process (the
+ * message buffer it builds requests and replies in, uloop timers), so every
+ * libubus call additionally runs under one process-wide lock, taken after the
+ * connection's. call() only holds it to send and to read incoming messages,
+ * not while it waits, so another connection in the same process can answer.
+ * A thread never blocks on either lock while holding the GIL, and libubus
+ * callbacks never run Python: events and method invocations are copied into a
+ * queue and dispatched by loop() with the GIL held, outside the locks.
  *
  * SPDX-License-Identifier: MIT
  */
@@ -146,6 +150,27 @@ static void conn_lock(Connection *c)
 static void conn_unlock(Connection *c)
 {
 	pthread_mutex_unlock(&c->lock);
+}
+
+/* Process-wide libubus lock (see top of file). */
+static pthread_mutex_t libubus_lock;
+
+static void lib_lock(void)
+{
+	if (pthread_mutex_trylock(&libubus_lock) == 0)
+		return;
+	if (PyGILState_Check()) {
+		Py_BEGIN_ALLOW_THREADS
+		pthread_mutex_lock(&libubus_lock);
+		Py_END_ALLOW_THREADS
+	} else {
+		pthread_mutex_lock(&libubus_lock);
+	}
+}
+
+static void lib_unlock(void)
+{
+	pthread_mutex_unlock(&libubus_lock);
 }
 
 static void conn_wake(Connection *c)
@@ -521,9 +546,12 @@ static void queue_purge(Connection *c, struct listener *l, struct server_object 
 
 	list_for_each_entry_safe(it, tmp, &c->queue, list) {
 		if ((l && it->listener == l) || (so && it->sobj == so)) {
-			if (it->kind == ITEM_INVOKE && c->ctx && it->gen == c->gen)
+			if (it->kind == ITEM_INVOKE && c->ctx && it->gen == c->gen) {
+				lib_lock();
 				ubus_complete_deferred_request(c->ctx, &it->dreq,
 							       UBUS_STATUS_NOT_FOUND);
+				lib_unlock();
+			}
 			list_del(&it->list);
 			item_free(it);
 		}
@@ -629,13 +657,18 @@ static void note_eof(Connection *c)
 static int conn_reconnect(Connection *c)
 {
 	struct listener *l;
-	int ret = ubus_reconnect(c->ctx, c->socket_path);
+	int ret;
 
-	if (ret != UBUS_STATUS_OK)
+	lib_lock();
+	ret = ubus_reconnect(c->ctx, c->socket_path);
+	if (ret != UBUS_STATUS_OK) {
+		lib_unlock();
 		return UBUS_STATUS_CONNECTION_FAILED;
+	}
 	/* ubus_reconnect re-adds objects; event patterns must be sent again */
 	list_for_each_entry(l, &c->listeners, list)
 		ubus_register_event_handler(c->ctx, &l->ev, l->pattern);
+	lib_unlock();
 	c->lost = 0;
 	c->gen++;
 	return UBUS_STATUS_OK;
@@ -747,8 +780,11 @@ static int dispatch(Connection *c)
 			Py_XDECREF(res);
 
 			conn_lock(c);
-			if (c->ctx && it->gen == c->gen)
+			if (c->ctx && it->gen == c->gen) {
+				lib_lock();
 				ubus_complete_deferred_request(c->ctx, &it->dreq, status);
+				lib_unlock();
+			}
 			conn_unlock(c);
 		}
 		Py_XDECREF(data);
@@ -800,7 +836,9 @@ static void conn_close_locked(Connection *c, PyObject *drop)
 		item_free(it);
 	}
 	if (c->ctx) {
+		lib_lock();
 		ubus_free(c->ctx);
+		lib_unlock();
 		c->ctx = NULL;
 	}
 	list_for_each_entry_safe(l, ltmp, &c->listeners, list) {
@@ -847,11 +885,13 @@ static struct ubus_context *connect_keep_signals(const char *path)
 	struct ubus_context *ctx;
 	size_t i, n = sizeof(uloop_signals) / sizeof(uloop_signals[0]);
 
+	lib_lock();
 	for (i = 0; i < n; i++)
 		sigaction(uloop_signals[i], NULL, &old[i]);
 	ctx = ubus_connect(path);
 	for (i = 0; i < n; i++)
 		sigaction(uloop_signals[i], &old[i], NULL);
+	lib_unlock();
 	return ctx;
 }
 
@@ -1058,6 +1098,66 @@ static void call_data_cb(struct ubus_request *req, int type, struct blob_attr *m
 		blob_vec_push(req->priv, msg, NULL);
 }
 
+static int lookup_id_locked(Connection *c, const char *obj, uint32_t *id)
+{
+	int st;
+
+	lib_lock();
+	st = ubus_lookup_id(c->ctx, obj, id);
+	lib_unlock();
+	return st;
+}
+
+/* ubus_invoke() without holding the libubus lock while waiting: the reply may
+ * come from another connection of this process. Connection mutex held. */
+static int invoke(Connection *c, uint32_t id, const char *method, struct blob_attr *msg,
+		  struct blob_vec *bv, int timeout)
+{
+	struct ubus_request req;
+	int64_t end = timeout ? now_ms() + timeout : 0;
+	int st;
+
+	lib_lock();
+	st = ubus_invoke_async(c->ctx, id, method, msg, &req);
+	if (st == UBUS_STATUS_OK) {
+		req.data_cb = call_data_cb;
+		req.priv = bv;
+		ubus_complete_request_async(c->ctx, &req);
+	}
+	lib_unlock();
+	if (st != UBUS_STATUS_OK)
+		return st;
+
+	while (!req.status_msg) {
+		struct pollfd p = { .fd = c->ctx->sock.fd, .events = POLLIN };
+		int wait = -1;
+
+		if (c->ctx->sock.eof) {
+			st = UBUS_STATUS_CONNECTION_FAILED;
+			break;
+		}
+		if (timeout) {
+			int64_t rem = end - now_ms();
+			if (rem <= 0) {
+				st = UBUS_STATUS_TIMEOUT;
+				break;
+			}
+			wait = rem > INT_MAX ? INT_MAX : (int)rem;
+		}
+		if (poll(&p, 1, wait) > 0) {
+			lib_lock();
+			ubus_handle_event(c->ctx);
+			lib_unlock();
+		}
+	}
+	if (req.status_msg)
+		return req.status_code;
+	lib_lock();
+	ubus_abort_request(c->ctx, &req);
+	lib_unlock();
+	return st;
+}
+
 static PyObject *replies_to_list(struct blob_vec *bv)
 {
 	PyObject *list = PyList_New(bv->n);
@@ -1116,24 +1216,23 @@ static int do_call(Connection *c, PyObject *args, PyObject *kwds, struct blob_ve
 		if (c->gen != gen)
 			id = 0;
 		if (!id) {
-			st = ubus_lookup_id(c->ctx, obj, &id);
+			st = lookup_id_locked(c, obj, &id);
 			looked = 1;
 			lookup_failed = st != UBUS_STATUS_OK;
 		}
 		if (st == UBUS_STATUS_OK) {
-			st = ubus_invoke(c->ctx, id, method, tls_buf.head, call_data_cb, bv, timeout);
+			st = invoke(c, id, method, tls_buf.head, bv, timeout);
 			if (st == UBUS_STATUS_NOT_FOUND && !looked) {
 				/* cached id may belong to an object that was re-registered */
 				uint32_t fresh;
-				int lst = ubus_lookup_id(c->ctx, obj, &fresh);
+				int lst = lookup_id_locked(c, obj, &fresh);
 				looked = 1;
 				if (lst != UBUS_STATUS_OK) {
 					lookup_failed = 1;
 				} else if (fresh != id) {
 					id = fresh;
 					blob_vec_free(bv);
-					st = ubus_invoke(c->ctx, id, method, tls_buf.head,
-							 call_data_cb, bv, timeout);
+					st = invoke(c, id, method, tls_buf.head, bv, timeout);
 				}
 			}
 		}
@@ -1220,7 +1319,9 @@ static PyObject *Connection_objects(Connection *c, PyObject *args, PyObject *kwd
 	pthread_mutex_lock(&c->lock);
 	st = conn_ensure(c);
 	if (st == UBUS_STATUS_OK) {
+		lib_lock();
 		st = ubus_lookup(c->ctx, path, lookup_cb, &bv);
+		lib_unlock();
 		note_eof(c);
 	}
 	pthread_mutex_unlock(&c->lock);
@@ -1267,7 +1368,9 @@ static PyObject *Connection_send(Connection *c, PyObject *args, PyObject *kwds)
 	pthread_mutex_lock(&c->lock);
 	st = conn_ensure(c);
 	if (st == UBUS_STATUS_OK) {
+		lib_lock();
 		st = ubus_send_event(c->ctx, event, tls_buf.head);
+		lib_unlock();
 		note_eof(c);
 	}
 	pthread_mutex_unlock(&c->lock);
@@ -1309,7 +1412,9 @@ static int add_listener(Connection *c, PyObject *pattern_obj, PyObject *callback
 	pthread_mutex_lock(&c->lock);
 	st = conn_ensure(c);
 	if (st == UBUS_STATUS_OK) {
+		lib_lock();
 		st = ubus_register_event_handler(c->ctx, &l->ev, l->pattern);
+		lib_unlock();
 		note_eof(c);
 	}
 	if (st == UBUS_STATUS_OK)
@@ -1380,8 +1485,11 @@ static PyObject *Connection_unlisten(Connection *c, PyObject *args, PyObject *kw
 	list_for_each_entry_safe(l, tmp, &c->listeners, list) {
 		if (strcmp(l->pattern, pattern) || (callback && l->callback != callback))
 			continue;
-		if (c->ctx)
+		if (c->ctx) {
+			lib_lock();
 			ubus_unregister_event_handler(c->ctx, &l->ev);
+			lib_unlock();
+		}
 		queue_purge(c, l, NULL);
 		list_del(&l->list);
 		if (PyList_Append(drop, l->callback) < 0)
@@ -1511,7 +1619,9 @@ static PyObject *Connection_add(Connection *c, PyObject *args, PyObject *kwds)
 	pthread_mutex_lock(&c->lock);
 	st = conn_ensure(c);
 	if (st == UBUS_STATUS_OK) {
+		lib_lock();
 		st = ubus_add_object(c->ctx, &so->obj);
+		lib_unlock();
 		note_eof(c);
 	}
 	if (st == UBUS_STATUS_OK)
@@ -1545,7 +1655,9 @@ static PyObject *Connection_remove(Connection *c, PyObject *args, PyObject *kwds
 	if (found) {
 		queue_purge(c, NULL, found);
 		if (c->ctx) {
+			lib_lock();
 			ubus_remove_object(c->ctx, &found->obj);
+			lib_unlock();
 			note_eof(c);
 		}
 		list_del(&found->list);
@@ -1623,7 +1735,9 @@ static PyObject *Connection_loop(Connection *c, PyObject *args, PyObject *kwds)
 				if (!c->auto_reconnect || conn_reconnect(c) != UBUS_STATUS_OK)
 					failed = !c->auto_reconnect;
 			} else if (r > 0 && p[0].revents) {
+				lib_lock();
 				ubus_handle_event(c->ctx);
+				lib_unlock();
 				note_eof(c);
 				if (c->lost && c->auto_reconnect)
 					conn_reconnect(c);
@@ -1819,7 +1933,9 @@ static PyObject *ResponseHandler_reply(ResponseHandler *h, PyObject *args, PyObj
 	Py_BEGIN_ALLOW_THREADS
 	pthread_mutex_lock(&c->lock);
 	if (c->ctx && h->item->gen == c->gen) {
+		lib_lock();
 		st = ubus_send_reply(c->ctx, &h->item->dreq, b.head);
+		lib_unlock();
 		note_eof(c);
 	} else {
 		st = UBUS_STATUS_CONNECTION_FAILED;
@@ -1956,6 +2072,12 @@ static struct PyModuleDef ubus_module = {
 PyMODINIT_FUNC PyInit__ubus(void)
 {
 	PyObject *m;
+	pthread_mutexattr_t attr;
+
+	pthread_mutexattr_init(&attr);
+	pthread_mutexattr_settype(&attr, PTHREAD_MUTEX_RECURSIVE);
+	pthread_mutex_init(&libubus_lock, &attr);
+	pthread_mutexattr_destroy(&attr);
 
 	if (PyType_Ready(&ConnectionType) < 0 || PyType_Ready(&ResponseHandlerType) < 0)
 		return NULL;
