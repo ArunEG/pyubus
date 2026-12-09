@@ -43,6 +43,14 @@ define Package/python3-pyubus/description
   provides the python3-ubus module API (import pyubus as ubus).
 endef
 
+# The wheel's launcher embeds the host build python (an exec trampoline when the
+# path is long), which FixShebang does not rewrite: install our own.
+define Py3Package/python3-pyubus/install
+	$(INSTALL_DIR) $(1)/usr/bin
+	printf '#!/usr/bin/python3\nimport sys\nfrom pyubus.cli import main\nsys.exit(main())\n' > $(1)/usr/bin/pyubus
+	chmod 0755 $(1)/usr/bin/pyubus
+endef
+
 $(eval $(call Py3Package,python3-pyubus))
 $(eval $(call BuildPackage,python3-pyubus))
 $(eval $(call BuildPackage,python3-pyubus-src))
