@@ -8,3 +8,7 @@ dist/
 .pytest_cache/
 .venv/
 *.ipk
+
+# prebuilt binaries are kept on purpose
+!builds/**/*.so
+!builds/**/*.ipk
