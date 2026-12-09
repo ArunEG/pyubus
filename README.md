@@ -1,387 +1,167 @@
-# PyUbus - Native C Extension Interface for OpenWrt ubus
+# pyubus
 
-**High-performance Python bindings** for OpenWrt's ubus (micro bus architecture) using **direct libubus C library integration** for maximum speed and efficiency.
+Native Python bindings for OpenWrt's [ubus](https://openwrt.org/docs/techref/ubus),
+built directly on libubus (`Python → C extension → libubus → ubusd`).
 
-## 🚀 Maximum Performance Design
+It covers the same ground as OpenWrt's `python3-ubus` (calls, object listing,
+events, publishing objects) and can be used as a drop-in replacement
+(`import pyubus as ubus`), but is built for long-running, multi-threaded
+daemons:
 
-**Architecture**: `Python → C Extension → libubus → ubusd`
+| | pyubus | python3-ubus 0.1.3 |
+|---|---|---|
+| GIL during a call | released | held for the whole call |
+| Default call timeout | 30 s (configurable) | 0 = wait forever |
+| Connections | any number of `Connection` objects | one global connection |
+| Thread safety | each connection has its own lock | none (shared context, shared buffer) |
+| ubusd restart | reconnects; objects and listeners restored | connection stays dead |
+| Object id lookup | cached (one round trip per call) | looked up on every call (two) |
+| Data conversion | blobmsg ⇄ Python directly | via JSON text both ways (`%lf` keeps 6 decimals) |
+| SIGTERM / SIGINT | left alone | taken over by uloop (SIGTERM only sets a flag) |
+| Errors | `UbusError` subclasses with `.code` | `RuntimeError` with a message |
 
-- **🔥 Sub-millisecond response times** - Same performance as native `ubus` command
-- **⚡ Zero serialization overhead** - Direct binary protocol communication  
-- **🎯 30x faster than HTTP/JSON-RPC** - No network stack, no JSON parsing
-- **🛠️ Native libubus integration** - Exact same code path as OpenWrt tools
+All pyubus exceptions subclass `RuntimeError`, so code written for python3-ubus
+keeps working.
 
-## ✨ Why Native C Extension?
-
-### Direct libubus Access
-```
-Traditional: Python → HTTP → uhttpd → JSON parsing → ubusd
-PyUbus:     Python → C Extension → libubus → ubusd
-```
-
-The C extension **eliminates all intermediate layers** and communicates directly with ubusd using the same binary protocol as OpenWrt's native `ubus` command-line tool.
-
-### Performance Comparison
-| Method | Typical Response Time | Overhead |
-|--------|----------------------|----------|
-| **PyUbus C Extension** | **~0.5ms** | Zero |
-| HTTP/JSON-RPC | ~15ms | Network + JSON |
-| SSH + ubus command | ~50ms | Network + Process |
-
-## Features
-
-- **🔥 Maximum Performance**: Direct libubus integration, sub-millisecond calls
-- **🎯 OpenWrt-Native**: Built specifically for OpenWrt environment  
-- **🛡️ Reliable**: Same stability as native ubus tools
-- **🔧 Simple API**: Clean, Pythonic interface
-- **📦 Lightweight**: No external Python dependencies
-- **🏷️ Type Hints**: Full type annotation support
-- **🖥️ CLI Tool**: Command-line interface for quick operations
-- **🏗️ OpenWrt Integration**: UCI configuration and package building support
-
-## Installation
-
-### Prerequisites
-```bash
-# Ubuntu/Debian
-sudo apt-get install libubus-dev json-c-dev
-
-# Alpine Linux  
-apk add libubus-dev json-c-dev
-
-# OpenWrt (available in build system)
-```
-
-### Standard Installation
-```bash
-git clone https://github.com/ArunEG/pyubus.git
-cd pyubus
-pip install -e .
-```
-
-The C extension will be built automatically during installation.
-
-### OpenWrt Package Installation (Recommended)
-
-#### via make menuconfig
-```bash
-# In OpenWrt build system
-make menuconfig  # Navigate to Languages → Python → python3-pyubus
-make package/lang/python/python3-pyubus/compile
-```
-
-#### Manual Installation on Device
-```bash
-# Use the automated installation script
-chmod +x install_openwrt.sh
-./install_openwrt.sh
-```
-
-## Quick Start
-
-### Basic Usage
-```python
-from pyubus import UbusClient
-
-# Connect to local ubus (fastest)
-with UbusClient() as client:
-    # Get system information (~0.5ms response time)
-    system_info = client.call("system", "board")
-    print(f"Model: {system_info['model']}")
-    
-    # List all available ubus objects  
-    objects = client.list()
-    print(f"Found {len(objects)} ubus objects")
-    
-    # Network interface status
-    lan_status = client.call("network.interface.lan", "status")
-    print(f"LAN: {'UP' if lan_status.get('up') else 'DOWN'}")
-```
-
-### Performance Example
-```python
-import time
-from pyubus import UbusClient
-
-# Measure actual performance
-with UbusClient() as client:
-    start_time = time.time()
-    
-    # Make 100 rapid calls
-    for i in range(100):
-        client.call("system", "board")
-    
-    elapsed = (time.time() - start_time) * 1000
-    print(f"100 calls completed in {elapsed:.2f}ms")
-    print(f"Average: {elapsed/100:.3f}ms per call")
-```
-
-### Advanced Usage
-```python
-from pyubus import UbusClient
-
-with UbusClient() as client:
-    # System monitoring
-    system_status = client.get_system_status()
-    print(f"Uptime: {system_status['uptime']} seconds")
-    
-    # Network monitoring  
-    interfaces = client.get_network_status()
-    for name, status in interfaces.items():
-        print(f"{name}: {'UP' if status.get('up') else 'DOWN'}")
-    
-    # Service management
-    client.restart_service("dnsmasq")
-```
-
-## API Reference
-
-### UbusClient Class
+## Usage
 
 ```python
-UbusClient(socket_path="/var/run/ubus.sock", timeout=30)
-```
+import pyubus
 
-**Core Methods:**
-- `call(object, method, params=None)` - Call ubus method
-- `list(path=None)` - List ubus objects and methods
-- `connect()` - Connect to ubus daemon
-- `disconnect()` - Disconnect from ubus daemon
-
-**Convenience Methods:**
-- `get_system_info()` - Get system board information
-- `get_system_status()` - Get system status (uptime, memory, load)
-- `get_network_status(interface=None)` - Get network interface status
-- `get_wireless_status()` - Get wireless status information
-- `restart_service(service_name)` - Restart a system service
-
-**Properties:**
-- `is_connected` - Connection status
-- `backend_type` - Always returns "native"
-
-## Command Line Interface
-
-```bash
-# List all ubus objects (uses native C extension)
-pyubus list
-
-# Get system information  
-pyubus call system board
-
-# Network interface status
-pyubus call network.interface.lan status
-
-# With custom socket path
-pyubus --socket /custom/ubus.sock list
-```
-
-### CLI Options
-- `--socket`: Custom ubus socket path
-- `--timeout`: Operation timeout in seconds
-- `--json`: Pretty-print JSON output
-- `--help`: Show help information
-
-## Performance Benefits
-
-### Real-World Performance Gains
-
-```python
-# Typical results on OpenWrt device:
-
-# PyUbus C Extension
-100 system.board calls: 50ms (0.5ms/call)
-
-# Traditional HTTP/JSON-RPC  
-100 system.board calls: 1500ms (15ms/call)
-
-# SSH + ubus command
-100 system.board calls: 5000ms (50ms/call)
-```
-
-### Why It's So Fast
-
-1. **Direct libubus calls** - No intermediate layers
-2. **Binary protocol** - No JSON serialization/deserialization
-3. **Local socket** - No network stack overhead
-4. **Optimized C code** - Compiled for maximum performance
-5. **Memory efficient** - Minimal Python object creation
-
-## Error Handling
-
-```python
-from pyubus import UbusClient, UbusError, UbusConnectionError
+bus = pyubus.Connection()                      # default socket, 30 s timeout
+board = bus.call_one("system", "board")        # first reply (dict) or None
+replies = bus.call("network.device", "status", {"name": "eth0"}, timeout=2000)
 
 try:
-    with UbusClient() as client:
-        result = client.call("system", "info")
-except UbusConnectionError as e:
-    print(f"Cannot connect to ubus: {e}")
-except UbusError as e:
-    print(f"ubus error: {e}")
+    bus.call("network.interface.wan", "status")
+except pyubus.UbusNotFoundError:
+    pass
+except pyubus.UbusTimeoutError:
+    pass
 ```
 
-**Exception Types:**
-- `UbusError` - Base exception
-- `UbusConnectionError` - Connection issues
-- `UbusMethodError` - Method call errors  
-- `UbusPermissionError` - Permission denied
-- `UbusTimeoutError` - Operation timeout
+`Connection` can be shared between threads. Calls release the GIL, so a slow
+ubus method only blocks the thread that called it.
 
-## OpenWrt Integration
+### Events and published objects
 
-### Requirements
-- OpenWrt device with ubusd running
-- Python 3.7+ installed on device
-- Sufficient storage (~1MB for PyUbus)
+Callbacks run inside `loop()`. Use `start()` to run it in a background thread:
 
-### UCI Configuration Support
+```python
+def on_iface(event, data):
+    print(event, data)
+
+def hello(handler, data):
+    handler.reply({"hello": data.get("name", "world")})
+    # optionally return a ubus status code, e.g. pyubus.STATUS_INVALID_ARGUMENT
+
+listener = pyubus.Connection()
+listener.listen("network.interface", on_iface)
+listener.add("demo", {"hello": {"method": hello, "signature": {"name": pyubus.BLOBMSG_TYPE_STRING}}},
+             strict=False)   # strict=True (default): arguments must match the signature exactly
+listener.start()
+...
+listener.close()
+```
+
+Use one connection for listening/serving and another for calls if the calls
+can be slow: a connection processes one request at a time.
+
+### python3-ubus compatible module API
+
+```python
+import pyubus as ubus
+
+ubus.connect()                       # or ubus.connect("/var/run/ubus/ubus.sock")
+ubus.call("system", "board", {})     # -> [ {...} ]
+ubus.listen(("my.event", callback))
+ubus.loop(1000)
+ubus.disconnect()
+```
+
+### Command line
+
+```
+pyubus list [-v] [path]
+pyubus call <object> <method> [json]
+pyubus listen [event ...]
+pyubus send <event> [json]
+```
+
+## API
+
+`Connection(socket_path=None, timeout=30000, auto_reconnect=True, connect=True)`
+
+| Method | |
+|---|---|
+| `call(object, method, arguments=None, timeout=None)` | list of reply dicts; `timeout` in ms, `0` = forever |
+| `call_one(...)` | first reply or `None` |
+| `objects(path="*")` | `{path: {method: {argument: BLOBMSG_TYPE_*}}}` |
+| `send(event, data)` | broadcast an event (not delivered back to the sender) |
+| `listen(event, callback)` / `listen((event, callback), ...)` | `callback(event, data)`; patterns like `network.*` |
+| `unlisten(event, callback=None)` | returns the number removed |
+| `add(name, methods, *, strict=True)` / `remove(name)` | publish / withdraw an object |
+| `loop(timeout=-1)` | process events and method calls (`0` = only what is waiting) |
+| `start()` / `stop()` | run `loop()` in a daemon thread |
+| `interrupt()` | make `loop()` return (thread-safe) |
+| `reconnect()`, `close()`, context manager | |
+| `connected`, `socket_path`, `timeout`, `auto_reconnect` | properties |
+
+Exceptions: `UbusError` (base, `.code` = ubus status) → `UbusConnectionError`,
+`UbusTimeoutError`, `UbusNotFoundError` → `UbusMethodNotFoundError`,
+`UbusInvalidArgumentError`, `UbusPermissionError`.
+
+Type mapping: `dict` ⇄ table, `list`/`tuple` ⇄ array, `str` ⇄ string (`bytes`
+are sent as strings), `bool` ⇄ bool, `int` ⇄ int32 or int64 (by value),
+`float` ⇄ double, `None` ⇄ unspec. Non-string dict keys are converted the way
+`json.dumps` does.
+
+## Performance
+
+`bench/bench.py` compares pyubus, python3-ubus and the `ubus` CLI run as a
+subprocess. CPU includes child processes. "Other thread" is how much a busy
+Python thread can still run while the calls are in flight.
+
+Host (i7-14700KF, ubusd on a local socket, C test server):
+
+| reply | backend | CPU / call | other thread |
+|---|---|---:|---:|
+| 10 bytes | pyubus | 0.004 ms | 100 % |
+| | python3-ubus | 0.010 ms | 36 % |
+| | `subprocess.run(["ubus", ...])` | 2.2 ms | 99 % |
+| | `os.popen("ubus ...")` | 3.9 ms | 97 % |
+| 25 KB (30 devices, `network.device status` shape) | pyubus | 0.076 ms | 97 % |
+| | python3-ubus | 0.147 ms | 49 % |
+| | `subprocess.run(["ubus", ...])` | 3.9 ms | 98 % |
+| | `os.popen("ubus ...")` | 4.8 ms | 98 % |
+
+Run it on a device with e.g. `python3 bench.py --gil network.device status`.
+
+## Building
+
+Needs libubus and libubox (headers and libraries).
+
 ```bash
-# Configure via UCI
-uci set pyubus.@client[0].socket_path='/var/run/ubus.sock'
-uci set pyubus.@client[0].timeout='30'
-uci commit pyubus
+pip install .                         # system libubus
+UBUS_PREFIX=/opt/ubus pip install .   # libubus installed under a prefix
 ```
 
-### Service Management
+For OpenWrt, copy `openwrt/` into a feed as `python-pyubus` (see the comment
+at the top of its Makefile). The package depends on `python3-light`, `libubus`
+and `libubox`.
+
+## Tests
+
 ```bash
-# Install as system service
-service pyubus start
-service pyubus enable
+UBUSD=/path/to/ubusd python3 -m pytest tests
 ```
 
-## Development
-
-### Building from Source
-```bash
-git clone https://github.com/ArunEG/pyubus.git
-cd pyubus
-
-# Ensure dependencies are installed
-sudo apt-get install libubus-dev json-c-dev
-
-# Build C extension
-pip install -e .
-```
-
-### Testing
-```bash
-# Run on OpenWrt device or system with ubus
-python3 -m pytest tests/
-
-# Performance testing
-python3 -c "
-from pyubus import UbusClient
-import time
-with UbusClient() as c:
-    start = time.time()
-    for i in range(1000):
-        c.call('system', 'board')
-    print(f'1000 calls: {(time.time()-start)*1000:.2f}ms')
-"
-```
-
-## Use Cases
-
-### High-Frequency Monitoring
-```python
-# Real-time system monitoring with minimal overhead
-while True:
-    status = client.get_system_status()
-    if status['memory']['free'] < threshold:
-        handle_low_memory()
-    time.sleep(0.1)  # 10Hz monitoring possible
-```
-
-### Network Automation
-```python
-# Fast network interface management
-for interface in ['wan', 'lan', 'wlan0']:
-    status = client.call(f"network.interface.{interface}", "status")
-    if not status.get('up'):
-        client.call(f"network.interface.{interface}", "up")
-```
-
-### Service Orchestration
-```python
-# Rapid service coordination
-services = ['dnsmasq', 'firewall', 'network']
-for service in services:
-    client.restart_service(service)
-    # Each restart completes in ~0.5ms vs 50ms with SSH
-```
-
-## Comparison with Alternatives
-
-### vs subprocess + ssh + ubus
-**Before:**
-```python
-result = subprocess.run(['ssh', 'root@router', 'ubus', 'call', 'system', 'board'], 
-                       capture_output=True, text=True)
-data = json.loads(result.stdout)
-# ~50ms per call + SSH overhead + process creation
-```
-
-**After (PyUbus):**
-```python
-data = client.call("system", "board")
-# ~0.5ms per call, 100x faster
-```
-
-### vs HTTP/JSON-RPC
-**Before:**
-```python
-response = requests.post('http://router/ubus', 
-                        json={'method': 'call', 'params': ['system', 'board']})
-# ~15ms per call + network overhead + JSON parsing
-```
-
-**After (PyUbus):**
-```python
-data = client.call("system", "board")
-# ~0.5ms per call, 30x faster
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create your feature branch (`git checkout -b feature/AmazingFeature`)
-3. Commit your changes (`git commit -m 'Add some AmazingFeature'`)
-4. Push to the branch (`git push origin feature/AmazingFeature`)
-5. Open a Pull Request
+The tests start their own ubusd. As a normal user, ubusd's ACLs refuse
+publishing objects, so run them as root (or with a ubusd whose ACL allows your
+user). They cover data conversion, error mapping, timeouts, events, published
+objects, GIL release, many threads on one connection, reconnect after a ubusd
+restart, signal handling and memory growth.
 
 ## License
 
-This project is licensed under the MIT License - see the [LICENSE](LICENSE) file for details.
-
-## Documentation
-
-### Documentation
-- **[docs/BUILD_OPENWRT.md](docs/BUILD_OPENWRT.md)** - OpenWrt build system integration  
-- **[docs/INSTALL_OPENWRT.md](docs/INSTALL_OPENWRT.md)** - Device installation guide
-
-### Example Scripts  
-- **[examples/basic_usage.py](examples/basic_usage.py)** - Basic operations
-- **[examples/network_monitoring.py](examples/network_monitoring.py)** - Network monitoring
-- **[examples/service_management.py](examples/service_management.py)** - Service management
-- **[performance_demo.py](performance_demo.py)** - Interactive performance demonstration
-
-### Architecture
-- **[pyubus/client.py](pyubus/client.py)** - Main ubus client (C extension based)
-- **[pyubus/c_extension/](pyubus/c_extension/)** - C extension source code  
-- **[openwrt/](openwrt/)** - OpenWrt package integration
-
-## Acknowledgments
-
-- **OpenWrt Project** for the excellent ubus architecture and libubus library
-- **libubus developers** for the robust C library that makes this possible
-- **OpenWrt community** for documentation and support
-
-## Links
-
-- **[OpenWrt ubus Documentation](https://openwrt.org/docs/techref/ubus)**
-- **[libubus Source](https://git.openwrt.org/project/libubus.git)**
-- **[OpenWrt Build System](https://openwrt.org/docs/guide-developer/toolchain/use-buildsystem)**
-
----
-
-**PyUbus**: Native C performance, Python simplicity. The fastest way to communicate with OpenWrt ubus! 🚀 
+MIT
