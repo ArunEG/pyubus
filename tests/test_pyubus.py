@@ -304,6 +304,41 @@ def test_threads_share_connection(server, bus):
     assert not errors
 
 
+def test_connections_in_parallel_threads(ubusd, server):
+    # libubus shares its message buffer between contexts: one connection per
+    # thread, all busy at once, must not corrupt each other's messages
+    echo_object(server)
+    server.add("pyubus.par", {"ping": {"method": lambda req, msg: req.reply(msg), "signature": {}}},
+               strict=False)
+    server.listen("pyubus.par.ev", lambda ev, d: None)
+    server.start()
+    errors = []
+    stop = time.monotonic() + 3
+
+    def worker(n):
+        c = pyubus.Connection(ubusd, timeout=5000)
+        try:
+            i = 0
+            while time.monotonic() < stop:
+                c.send("pyubus.par.ev", {"n": n, "pad": "x" * 300})
+                assert "pyubus.par" in c.objects("pyubus.*")
+                assert c.call_one("pyubus.par", "ping", {"n": n, "i": i}) == {"n": n, "i": i}
+                assert c.call_one("echo", "echo", {"i": i}) == {"i": i}
+                i += 1
+        except Exception as e:  # pragma: no cover
+            errors.append(e)
+        finally:
+            c.close()
+
+    threads = [threading.Thread(target=worker, args=(n,)) for n in range(4)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    assert not any(t.is_alive() for t in threads), "a connection hung"
+    assert not errors, errors[:3]
+
+
 def test_events_arrive_during_calls(ubusd, server):
     # events read by a calling thread must still reach the loop thread
     echo_object(server)
