@@ -135,7 +135,26 @@ Host (i7-14700KF, ubusd on a local socket, C test server):
 | | `subprocess.run(["ubus", ...])` | 3.9 ms | 98 % |
 | | `os.popen("ubus ...")` | 4.8 ms | 98 % |
 
-Run it on a device with e.g. `python3 bench.py --gil network.device status`.
+OpenWrt 24.10.1 x86_64 VM, Python 3.11, 2 vCPUs capped at 25 % of a core each
+(median of 3 runs, real ubus services; wall time is mostly the service's own work):
+
+| call | backend | wall / call | CPU / call |
+|---|---|---:|---:|
+| `system board` (355 B) | pyubus | 0.30 ms | 0.014 ms |
+| | python3-ubus | 0.30 ms | 0.106 ms |
+| | `subprocess.run(["ubus", ...])` | 3.3 ms | 2.2 ms |
+| | `os.popen("ubus ...")` | 3.9 ms | 2.5 ms |
+| `network.device status` (13 KB) | pyubus | 3.2 ms | 0.41 ms |
+| | python3-ubus | 3.8 ms | 1.17 ms |
+| | `subprocess.run(["ubus", ...])` | 8.6 ms | 2.4 ms |
+| | `os.popen("ubus ...")` | 8.0 ms | 2.8 ms |
+| `luci-rpc getNetworkDevices` (5.6 KB) | pyubus | 5.5 ms | 0.22 ms |
+| | python3-ubus | 6.0 ms | 0.60 ms |
+| | `subprocess.run(["ubus", ...])` | 11.3 ms | 2.1 ms |
+| | `os.popen("ubus ...")` | 9.4 ms | 2.3 ms |
+
+Run it on a device with e.g. `python3 bench.py --gil network.device status`
+(the `--gil` column is not meaningful on a CPU-throttled VM).
 
 ## Building
 
