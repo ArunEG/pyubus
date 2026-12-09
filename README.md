@@ -23,6 +23,16 @@ daemons:
 All pyubus exceptions subclass `RuntimeError`, so code written for python3-ubus
 keeps working.
 
+## Documentation
+
+| | |
+|---|---|
+| [docs/api.md](docs/api.md) | Full API reference: every method, exceptions, data conversion, CLI |
+| [docs/threading.md](docs/threading.md) | Threads, connections, callbacks, reconnecting, signals |
+| [docs/migration.md](docs/migration.md) | Moving from `ubus` subprocess calls or from python3-ubus |
+| [docs/releasing.md](docs/releasing.md) | Building, testing, OpenWrt package, release checklist |
+| [CHANGELOG.md](CHANGELOG.md) | Changes per version |
+
 ## Usage
 
 ```python
@@ -65,7 +75,8 @@ listener.close()
 ```
 
 Use one connection for listening/serving and another for calls if the calls
-can be slow: a connection processes one request at a time.
+can be slow: a connection processes one request at a time. See
+[docs/threading.md](docs/threading.md).
 
 ### python3-ubus compatible module API
 
@@ -89,6 +100,8 @@ pyubus send <event> [json]
 ```
 
 ## API
+
+Summary; see [docs/api.md](docs/api.md) for details.
 
 `Connection(socket_path=None, timeout=30000, auto_reconnect=True, connect=True)`
 
@@ -171,9 +184,8 @@ pip install .                         # system libubus
 UBUS_PREFIX=/opt/ubus pip install .   # libubus installed under a prefix
 ```
 
-For OpenWrt, copy `openwrt/` into a feed as `python-pyubus` (see the comment
-at the top of its Makefile). The package depends on `python3-light`, `libubus`
-and `libubox`.
+For OpenWrt, copy `openwrt/` into the buildroot as `package/python-pyubus`. The package depends on
+`python3-light`, `libubus` and `libubox`. See [docs/releasing.md](docs/releasing.md).
 
 ## Tests
 
@@ -181,11 +193,10 @@ and `libubox`.
 UBUSD=/path/to/ubusd python3 -m pytest tests
 ```
 
-The tests start their own ubusd. As a normal user, ubusd's ACLs refuse
-publishing objects, so run them as root (or with a ubusd whose ACL allows your
-user). They cover data conversion, error mapping, timeouts, events, published
-objects, GIL release, many threads on one connection, reconnect after a ubusd
-restart, signal handling and memory growth.
+The tests start their own ubusd. As a normal user, ubusd's ACLs refuse publishing objects, so run
+them as root or with a test-only ubusd that has the ACL check disabled. See
+[docs/releasing.md](docs/releasing.md#running-the-tests), which also covers sanitizer, stress and
+python3-ubus compatibility runs.
 
 ## License
 
