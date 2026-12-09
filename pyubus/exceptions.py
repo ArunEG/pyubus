@@ -1,37 +1,15 @@
-"""
-PyUbus exceptions module
+"""Exception classes (defined in the C extension; re-exported here)."""
 
-Defines custom exception classes for ubus-related errors.
-"""
+from ._ubus import (  # noqa: F401
+    UbusConnectionError,
+    UbusError,
+    UbusInvalidArgumentError,
+    UbusMethodNotFoundError,
+    UbusNotFoundError,
+    UbusPermissionError,
+    UbusTimeoutError,
+)
 
-
-class UbusError(Exception):
-    """Base exception for all ubus-related errors"""
-    pass
-
-
-class UbusConnectionError(UbusError):
-    """Raised when connection to ubus fails"""
-    pass
-
-
-class UbusAuthError(UbusError):
-    """Raised when authentication fails"""
-    pass
-
-
-class UbusPermissionError(UbusError):
-    """Raised when access is denied due to insufficient permissions"""
-    pass
-
-
-class UbusTimeoutError(UbusError):
-    """Raised when a ubus call times out"""
-    pass
-
-
-class UbusMethodError(UbusError):
-    """Raised when a ubus method call fails"""
-    def __init__(self, message, code=None):
-        super().__init__(message)
-        self.code = code 
+# 1.x names
+UbusMethodError = UbusMethodNotFoundError
+UbusAuthError = UbusPermissionError

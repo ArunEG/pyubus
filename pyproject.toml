@@ -1,0 +1,30 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "pyubus"
+version = "2.0.0"
+description = "Native libubus bindings for Python (OpenWrt ubus)"
+readme = "README.md"
+license = { text = "MIT" }
+requires-python = ">=3.8"
+classifiers = [
+    "License :: OSI Approved :: MIT License",
+    "Operating System :: POSIX :: Linux",
+    "Programming Language :: C",
+    "Programming Language :: Python :: 3",
+    "Topic :: System :: Networking",
+]
+
+[project.urls]
+Source = "https://github.com/ArunEG/pyubus"
+
+[project.scripts]
+pyubus = "pyubus.cli:main"
+
+[tool.setuptools]
+packages = ["pyubus"]
+
+[tool.setuptools.exclude-package-data]
+pyubus = ["*.c"]
