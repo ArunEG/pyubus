@@ -156,6 +156,12 @@ OpenWrt 24.10.1 x86_64 VM, Python 3.11, 2 vCPUs capped at 25 % of a core each
 Run it on a device with e.g. `python3 bench.py --gil network.device status`
 (the `--gil` column is not meaningful on a CPU-throttled VM).
 
+## Prebuilt
+
+`builds/openwrt-24.10/` has ready-to-use builds for OpenWrt 24.10 (Python
+3.11) on x86_64 and aarch64: copy the `pyubus/` folder to the device or
+install the `.ipk`. See [builds/README.md](builds/README.md).
+
 ## Building
 
 Needs libubus and libubox (headers and libraries).
