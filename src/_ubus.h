@@ -19,6 +19,7 @@
  *   call.c        call(), call_one(), objects()
  *   events.c      send(), listen(), unlisten()
  *   objects.c     add(), remove(), ResponseHandler
+ *   subscribe.c   subscribe(), unsubscribe(), notify()
  *   module.c      module init, exceptions, constants
  * Functions used by more than one file are declared at the end of this header;
  * everything else stays static. Only PyInit__ubus is exported.
@@ -94,7 +95,26 @@ struct server_object {
 	int strict;
 };
 
-enum { ITEM_EVENT, ITEM_INVOKE };
+/* subscribe(): one per call; one sub_target (libubus subscriber) per matched object */
+struct subscription {
+	struct list_head list;
+	Connection *conn;
+	char *pattern;
+	int is_pattern;
+	PyObject *callback;
+	struct ubus_event_handler add_ev; /* "ubus.object.add" */
+	struct list_head targets;
+};
+
+struct sub_target {
+	struct list_head list;
+	struct subscription *sub;
+	struct ubus_subscriber s;
+	char *path;
+	uint32_t id; /* 0 while the object does not exist */
+};
+
+enum { ITEM_EVENT, ITEM_INVOKE, ITEM_NOTIFY };
 
 struct work_item {
 	struct list_head list;
@@ -102,9 +122,11 @@ struct work_item {
 	unsigned int gen;
 	struct listener *listener;    /* ITEM_EVENT */
 	struct server_object *sobj;   /* ITEM_INVOKE */
+	struct subscription *sub;     /* ITEM_NOTIFY */
+	char *path;                   /* ITEM_NOTIFY: object name */
 	int method_idx;
 	struct ubus_request_data dreq;
-	char *name;                   /* event name */
+	char *name;                   /* event name / notification type */
 	struct blob_attr *msg;
 	PyObject *callback;           /* resolved at dispatch time */
 };
@@ -126,6 +148,7 @@ struct Connection {
 	struct list_head queue;
 	struct list_head listeners;
 	struct list_head sobjs;
+	struct list_head subs;
 	PyObject *weakreflist;
 };
 
@@ -164,7 +187,8 @@ PyObject *message_to_dict(struct blob_attr *msg);
 
 /* loop.c */
 void item_free(struct work_item *it);
-void queue_purge(Connection *c, struct listener *l, struct server_object *so);
+void queue_push(Connection *c, struct work_item *it);
+void queue_purge(Connection *c, const void *owner);
 void listener_cb(struct ubus_context *ctx, struct ubus_event_handler *ev,
 	const char *type, struct blob_attr *msg);
 int method_cb(struct ubus_context *ctx, struct ubus_object *obj,
@@ -194,5 +218,12 @@ PyObject *Connection_unlisten(Connection *c, PyObject *args, PyObject *kwds);
 /* objects.c */
 PyObject *Connection_add(Connection *c, PyObject *args, PyObject *kwds);
 PyObject *Connection_remove(Connection *c, PyObject *args, PyObject *kwds);
+
+/* subscribe.c */
+void subs_refresh(Connection *c);
+void subs_free_all(Connection *c, PyObject *drop);
+PyObject *Connection_subscribe(Connection *c, PyObject *args, PyObject *kwds);
+PyObject *Connection_unsubscribe(Connection *c, PyObject *args, PyObject *kwds);
+PyObject *Connection_notify(Connection *c, PyObject *args, PyObject *kwds);
 
 #endif

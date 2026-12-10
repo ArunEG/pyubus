@@ -1,6 +1,18 @@
 # Changelog
 
-## Unreleased
+## 2.2.0 (2026-12-10)
+
+### Added
+
+- Notifications: `Connection.subscribe(object, callback)`, `unsubscribe()` and `notify()`
+  ([docs/api.md](docs/api.md#notifications)). `object` can be a glob pattern such as
+  `hostapd.*`; each matched object is subscribed separately, so the callback gets the sender's
+  name. Objects that appear later or restart, and everything after a reconnect, are subscribed
+  again automatically.
+- `pyubus.openwrt.on_station()` for Wi-Fi client connects and disconnects (hostapd
+  `sta-authorized` / `disassoc`), and `Hostapd` (`interfaces()`, `clients()`).
+
+### Changed
 
 - The C extension's source is split by topic into `src/*.c` with a shared `src/_ubus.h`
   (previously one `pyubus/_ubus.c`). No behaviour change; it still builds one `pyubus._ubus`

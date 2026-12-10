@@ -3,6 +3,7 @@
 - [Connection](#connection)
   - [Calling methods](#calling-methods): `call`, `call_one`, `objects`
   - [Events](#events): `send`, `listen`, `unlisten`
+  - [Notifications](#notifications): `subscribe`, `unsubscribe`, `notify`
   - [Publishing objects](#publishing-objects): `add`, `remove`, `ResponseHandler`
   - [Running callbacks](#running-callbacks): `loop`, `start`, `stop`, `interrupt`
   - [Connection state](#connection-state): `connect`, `close`, `reconnect`, properties
@@ -120,6 +121,52 @@ followed by `*` (`"network.interface*"`, `"*"`).
 
 Removes the listeners registered with exactly this pattern, or only those with this `callback`
 if one is given. Returns how many were removed. Events already queued for them are dropped.
+
+### Notifications
+
+Events are broadcast to whoever listens for the name. Notifications are different: an object sends
+them only to clients that subscribed to that object. OpenWrt daemons use them for things like
+hostapd's station connects and disconnects (`sta-authorized`, `disassoc`) and dnsmasq's DHCP
+leases. `listen()` never sees them.
+
+#### `subscribe(object, callback) -> int`
+
+Receives the notifications of `object`, which is an exact name (`"hostapd.wlan0"`) or a glob
+pattern (`"hostapd.*"`, `"hostapd.wlan?"`). `callback(object_name, type, data)` gets the name of
+the object that sent it, the notification type and its data. Returns how many objects match now.
+
+- Objects that don't exist yet are subscribed when they appear, so subscribing before the daemon
+  starts works. The return value is then `0`.
+- An object that restarts (for example hostapd, whose object comes back with a new id) is
+  subscribed again automatically, as is everything after a reconnect.
+- Callbacks run in `loop()` or the `start()` thread, like listeners.
+- A notification that asks for a reply (sent with a timeout) is answered with status OK at once;
+  the callback can't change the answer.
+- Subscribing to the same object twice adds a second callback.
+
+Each matched object costs one small subscriber object in ubusd. Notifications carry the sender's
+connection, not its object, so this is the only way to tell two objects of one daemon apart.
+
+#### `unsubscribe(object, callback=None) -> int`
+
+Removes the subscriptions made with exactly this `object` string, or only those with this
+`callback`. Returns how many were removed. Notifications already queued for them are dropped.
+
+#### `notify(object, type, data=None)`
+
+Sends a notification of `type` with `data` (a `dict`) to the subscribers of `object`, which must
+have been published by this connection with `add()`; otherwise `UbusNotFoundError`. Nobody
+answers: it returns once ubusd has the message.
+
+```python
+# publisher
+bus.add("myapp", {"status": {"method": status, "signature": {}}})
+bus.notify("myapp", "changed", {"state": "up"})
+
+# another process
+other.subscribe("myapp", lambda obj, typ, data: print(obj, typ, data))
+other.start()
+```
 
 ### Publishing objects
 

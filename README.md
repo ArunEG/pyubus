@@ -130,6 +130,8 @@ Summary; see [docs/api.md](docs/api.md) for details.
 | `send(event, data)` | broadcast an event (not delivered back to the sender) |
 | `listen(event, callback)` / `listen((event, callback), ...)` | `callback(event, data)`; patterns like `network.*` |
 | `unlisten(event, callback=None)` | returns the number removed |
+| `subscribe(object, callback)` / `unsubscribe(...)` | notifications of an object or pattern (`hostapd.*`): `callback(object, type, data)` |
+| `notify(object, type, data=None)` | send a notification from an object added with `add()` |
 | `add(name, methods, *, strict=True)` / `remove(name)` | publish / withdraw an object |
 | `loop(timeout=-1)` | process events and method calls (`0` = only what is waiting) |
 | `start()` / `stop()` | run `loop()` in a daemon thread |

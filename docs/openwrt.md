@@ -1,12 +1,12 @@
 # OpenWrt helpers (`pyubus.openwrt`)
 
 Small helpers for the ubus objects every OpenWrt image has: UCI through rpcd, netifd, `system`,
-`luci-rpc` and `iwinfo`. They return plain dicts and lists exactly as ubus sends them, so new
+`luci-rpc`, `iwinfo` and hostapd. They return plain dicts and lists exactly as ubus sends them, so new
 fields in a later OpenWrt release just show up.
 
 ```python
 import pyubus
-from pyubus.openwrt import Uci, Network, System, LuciRpc, IwInfo, on_interface
+from pyubus.openwrt import Uci, Network, System, LuciRpc, IwInfo, Hostapd, on_interface, on_station
 
 bus = pyubus.Connection()
 uci = Uci(bus)
@@ -127,7 +127,42 @@ pending.
 `devices()`, `info(device)`, `assoclist(device)`, `scan(device)`, `freqlist(device)`. The list
 methods return the `results` list directly. Each returns `None` when iwinfo isn't installed.
 
+## Hostapd
+
+| Method | |
+|---|---|
+| `interfaces()` | AP interfaces hostapd serves, e.g. `["wlan0", "wlan1"]` |
+| `clients(ifname)` | `{mac: info}` from `hostapd.<ifname> get_clients`, or `None` if there is no such AP |
+
 ## Events
+
+### Wi-Fi clients
+
+```python
+from pyubus.openwrt import on_station, Hostapd
+
+def joined(d):  print("connected", d["address"], "on", d["ifname"])
+def left(d):    print("disconnected", d["address"], "from", d["ifname"])
+
+cb = on_station(bus, connect=joined, disconnect=left)     # every AP, also ones created later
+bus.start()
+...
+bus.unsubscribe("hostapd.*", cb)
+```
+
+- `connect` is hostapd's `AP-STA-CONNECTED`: the `sta-authorized` notification, sent once the
+  client finished the handshake (on an open network, once it associated). The data has `address`,
+  `ifname`, and when present `vlan` and `auth-alg`.
+- `disconnect` is hostapd's `AP-STA-DISCONNECTED`: the `disassoc` notification, sent once whatever
+  the reason (client left, kicked out, inactivity). Data: `address`, `ifname`.
+- `on_station(bus, "wlan0", ...)` watches one interface; then unsubscribe `"hostapd.wlan0"`.
+- Uses [`subscribe()`](api.md#notifications), so hostapd restarts are handled. Needs a hostapd that
+  sends `sta-authorized` (OpenWrt 22.03 and later).
+- A client that leaves while nothing is subscribed (for example during a hostapd restart) produces
+  no notification. To start from a known state, read `Hostapd(bus).clients(ifname)` after
+  subscribing.
+
+### Interfaces
 
 ```python
 listener = on_interface(bus, "wan", up=lambda d: print("wan up", d),

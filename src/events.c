@@ -141,7 +141,7 @@ PyObject *Connection_unlisten(Connection *c, PyObject *args, PyObject *kwds)
 			ubus_unregister_event_handler(c->ctx, &l->ev);
 			lib_unlock();
 		}
-		queue_purge(c, l, NULL);
+		queue_purge(c, l);
 		list_del(&l->list);
 		if (PyList_Append(drop, l->callback) < 0)
 			PyErr_Clear();

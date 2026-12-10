@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pyubus"
-version = "2.1.0"
+version = "2.2.0"
 description = "Native libubus bindings for Python (OpenWrt ubus)"
 readme = "README.md"
 license = { text = "MIT" }
