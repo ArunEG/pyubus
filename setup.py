@@ -6,6 +6,8 @@ CFLAGS/LDFLAGS (the OpenWrt build does this) or UBUS_PREFIX=/path/to/prefix.
 
 import os
 
+from glob import glob
+
 from setuptools import Extension, setup
 
 include_dirs, library_dirs = [], []
@@ -18,11 +20,12 @@ setup(
     ext_modules=[
         Extension(
             "pyubus._ubus",
-            sources=["pyubus/_ubus.c"],
+            sources=sorted(glob("src/*.c")),
+            depends=["src/_ubus.h"],
             libraries=["ubus", "ubox"],
             include_dirs=include_dirs,
             library_dirs=library_dirs,
-            extra_compile_args=["-std=gnu11", "-Wall", "-Wno-unused-parameter"],
+            extra_compile_args=["-std=gnu11", "-Wall", "-Wno-unused-parameter", "-fvisibility=hidden"],
         )
     ],
 )

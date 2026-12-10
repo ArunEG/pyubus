@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+- The C extension's source is split by topic into `src/*.c` with a shared `src/_ubus.h`
+  (previously one `pyubus/_ubus.c`). No behaviour change; it still builds one `pyubus._ubus`
+  module, now with hidden symbol visibility so only `PyInit__ubus` is exported.
+
 ## 2.1.0 (2026-12-10)
 
 ### Added
