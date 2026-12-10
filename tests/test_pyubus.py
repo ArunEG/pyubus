@@ -517,3 +517,135 @@ def test_gc_collects_connection_cycles(ubusd):
 
 if sys.platform != "linux":  # pragma: no cover
     pytest.skip("Linux only", allow_module_level=True)
+
+
+# --- subscribe / notify ------------------------------------------------------
+
+def notifier(conn, name):
+    conn.add(name, {"noop": {"method": lambda h, d: None, "signature": {}}})
+
+
+def wait_until(pred, secs=3):
+    deadline = time.monotonic() + secs
+    while time.monotonic() < deadline:
+        if pred():
+            return True
+        time.sleep(0.02)
+    return pred()
+
+
+def test_subscribe_and_notify(ubusd, bus):
+    src = pyubus.Connection(ubusd)
+    notifier(src, "pyubus.notif")
+    got = []
+    assert bus.subscribe("pyubus.notif", lambda obj, typ, d: got.append((obj, typ, d))) == 1
+    bus.start()
+    src.notify("pyubus.notif", "sta-authorized", {"address": "00:11:22:33:44:55"})
+    src.notify("pyubus.notif", "ping")
+    assert wait_until(lambda: len(got) == 2)
+    assert got == [("pyubus.notif", "sta-authorized", {"address": "00:11:22:33:44:55"}),
+                   ("pyubus.notif", "ping", {})]
+    assert bus.unsubscribe("pyubus.notif") == 1
+    src.notify("pyubus.notif", "late")
+    time.sleep(0.2)
+    assert len(got) == 2
+    src.close()
+
+
+def test_subscribe_pattern_follows_new_and_restarted_objects(ubusd, bus):
+    got = []
+    assert bus.subscribe("pyubus.ap.*", lambda obj, typ, d: got.append((obj, typ))) == 0
+    bus.start()
+    a = pyubus.Connection(ubusd)
+    notifier(a, "pyubus.ap.wlan0")
+    b = pyubus.Connection(ubusd)
+    notifier(b, "pyubus.ap.wlan1")
+    other = pyubus.Connection(ubusd)
+    notifier(other, "pyubus.other")
+    time.sleep(0.2)  # let the loop thread handle ubus.object.add
+    a.notify("pyubus.ap.wlan0", "assoc")
+    b.notify("pyubus.ap.wlan1", "assoc")
+    other.notify("pyubus.other", "assoc")
+    assert wait_until(lambda: len(got) == 2)
+    assert sorted(got) == [("pyubus.ap.wlan0", "assoc"), ("pyubus.ap.wlan1", "assoc")]
+
+    # the sender restarts: its object comes back with a new id
+    a.close()
+    a = pyubus.Connection(ubusd)
+    notifier(a, "pyubus.ap.wlan0")
+    time.sleep(0.2)
+    a.notify("pyubus.ap.wlan0", "disassoc")
+    assert wait_until(lambda: ("pyubus.ap.wlan0", "disassoc") in got)
+    time.sleep(0.1)
+    assert len(got) == 3, got
+    for c in (a, b, other):
+        c.close()
+
+
+def test_unsubscribe_by_callback_and_errors(ubusd, bus):
+    src = pyubus.Connection(ubusd)
+    notifier(src, "pyubus.n2")
+    one, two = [], []
+    cb1 = lambda o, t, d: one.append(t)
+    bus.subscribe("pyubus.n2", cb1)
+    bus.subscribe("pyubus.n2", lambda o, t, d: two.append(t))
+    assert bus.unsubscribe("pyubus.n2", cb1) == 1
+    bus.start()
+    src.notify("pyubus.n2", "x")
+    assert wait_until(lambda: two == ["x"])
+    time.sleep(0.1)
+    assert one == []
+    assert bus.unsubscribe("pyubus.nothing") == 0
+    with pytest.raises(TypeError):
+        bus.subscribe("pyubus.n2", None)
+    with pytest.raises(pyubus.UbusNotFoundError):
+        src.notify("pyubus.not-mine", "x")
+    with pytest.raises(TypeError):
+        src.notify("pyubus.n2", "x", [1])
+    src.close()
+
+
+def test_subscription_survives_ubusd_restart(private_ubusd):
+    path, restart = private_ubusd
+    sub = pyubus.Connection(path)
+    got = []
+    sub.subscribe("pyubus.r", lambda o, t, d: got.append(d))
+    sub.start()
+    src = pyubus.Connection(path)
+    notifier(src, "pyubus.r")
+    time.sleep(0.2)
+    src.notify("pyubus.r", "before", {"n": 1})
+    assert wait_until(lambda: got == [{"n": 1}])
+
+    restart(downtime=0.3)
+    src.start()  # its loop reconnects and re-adds the object
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline and len(got) < 2:
+        try:
+            src.notify("pyubus.r", "after", {"n": 2})
+        except pyubus.UbusError:
+            pass
+        time.sleep(0.1)
+    assert {"n": 2} in got
+    sub.close()
+    src.close()
+
+
+def test_on_station_end_to_end(ubusd, bus):
+    from pyubus.openwrt import on_station, Hostapd
+    ap = pyubus.Connection(ubusd)
+    ap.add("hostapd.wlan0", {"get_clients": {"method": lambda h, d: h.reply({"clients": {"aa": {}}}),
+                                             "signature": {}}})
+    ap.start()
+    seen = []
+    on_station(bus, connect=lambda d: seen.append(("in", d["address"], d["ifname"])),
+               disconnect=lambda d: seen.append(("out", d["address"], d["ifname"])))
+    bus.start()
+    for kind in ("sta-authorized", "local-deauth", "disassoc"):
+        ap.notify("hostapd.wlan0", kind, {"address": "aa", "ifname": "wlan0"})
+    assert wait_until(lambda: len(seen) == 2)
+    assert seen == [("in", "aa", "wlan0"), ("out", "aa", "wlan0")]
+    h = Hostapd(pyubus.Connection(ubusd))
+    assert h.interfaces() == ["wlan0"] and h.clients("wlan0") == {"aa": {}}
+    h.bus.close()
+    ap.close()

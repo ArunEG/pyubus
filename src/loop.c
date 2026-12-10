@@ -8,23 +8,25 @@
 void item_free(struct work_item *it)
 {
 	free(it->name);
+	free(it->path);
 	free(it->msg);
 	free(it);
 }
 
-static void queue_push(Connection *c, struct work_item *it)
+void queue_push(Connection *c, struct work_item *it)
 {
 	list_add_tail(&it->list, &c->queue);
 	conn_wake(c);
 }
 
-/* Drop queued items that point at a listener / object being removed. */
-void queue_purge(Connection *c, struct listener *l, struct server_object *so)
+/* Drop queued items of a listener / object / subscription being removed. */
+void queue_purge(Connection *c, const void *owner)
 {
 	struct work_item *it, *tmp;
 
 	list_for_each_entry_safe(it, tmp, &c->queue, list) {
-		if ((l && it->listener == l) || (so && it->sobj == so)) {
+		if ((void *)it->listener == owner || (void *)it->sobj == owner ||
+		    (void *)it->sub == owner) {
 			if (it->kind == ITEM_INVOKE && c->ctx && it->gen == c->gen) {
 				lib_lock();
 				ubus_complete_deferred_request(c->ctx, &it->dreq,
@@ -171,6 +173,8 @@ static int dispatch(Connection *c)
 	list_for_each_entry(it, &local, list) {
 		if (it->kind == ITEM_EVENT)
 			it->callback = it->listener->callback;
+		else if (it->kind == ITEM_NOTIFY)
+			it->callback = it->sub->callback;
 		else
 			it->callback = PyTuple_GET_ITEM(it->sobj->callbacks, it->method_idx);
 		Py_XINCREF(it->callback);
@@ -187,6 +191,16 @@ static int dispatch(Connection *c)
 			if (name && it->callback)
 				res = PyObject_CallFunctionObjArgs(it->callback, name, data, NULL);
 			Py_XDECREF(name);
+			if (!res)
+				callback_error(it->callback, &pending);
+			Py_XDECREF(res);
+		} else if (it->kind == ITEM_NOTIFY) {
+			PyObject *path = data ? decode_str(it->path, strlen(it->path)) : NULL;
+			PyObject *type = path ? decode_str(it->name, strlen(it->name)) : NULL;
+			if (type && it->callback)
+				res = PyObject_CallFunctionObjArgs(it->callback, path, type, data, NULL);
+			Py_XDECREF(path);
+			Py_XDECREF(type);
 			if (!res)
 				callback_error(it->callback, &pending);
 			Py_XDECREF(res);

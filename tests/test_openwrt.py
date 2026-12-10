@@ -4,7 +4,7 @@ import pytest
 
 import pyubus
 from pyubus import openwrt
-from pyubus.openwrt import Uci, Network, System, LuciRpc, IwInfo, on_interface
+from pyubus.openwrt import Uci, Network, System, LuciRpc, IwInfo, Hostapd, on_interface, on_station
 
 
 class FakeBus:
@@ -32,6 +32,13 @@ class FakeBus:
 
     def listen(self, event, cb):
         self.listeners.append((event, cb))
+
+    def subscribe(self, obj, cb):
+        self.listeners.append((obj, cb))
+        return 0
+
+    def objects(self, pattern="*"):
+        return {k: {} for k in self.replies.get(("objects", pattern), [])}
 
     def _uci(self, method, a):
         cfg = self.configs.get(a.get("config"))
@@ -216,3 +223,28 @@ def test_on_interface():
     cb(event, {"interface": "wan", "action": "ifup"})
     cb(event, {"interface": "wan", "action": "ifdown"})
     assert seen == ["up", "down"]
+
+
+def test_on_station():
+    bus = FakeBus()
+    seen = []
+    cb = on_station(bus, connect=lambda d: seen.append(("in", d["address"])),
+                    disconnect=lambda d: seen.append(("out", d["address"])))
+    (obj, sub), = bus.listeners
+    assert obj == "hostapd.*" and sub is cb
+    sub("hostapd.wlan0", "sta-authorized", {"address": "aa", "ifname": "wlan0"})
+    sub("hostapd.wlan0", "local-deauth", {"address": "aa"})
+    sub("hostapd.wlan0", "disassoc", {"address": "aa", "ifname": "wlan0"})
+    sub("hostapd.wlan0", "probe", {"address": "bb"})
+    assert seen == [("in", "aa"), ("out", "aa")]
+    on_station(bus, "wlan1")
+    assert bus.listeners[1][0] == "hostapd.wlan1"
+
+
+def test_hostapd_helpers():
+    bus = FakeBus(replies={("objects", "hostapd.*"): ["hostapd.wlan1", "hostapd.wlan0"],
+                           ("hostapd.wlan0", "get_clients"): {"freq": 2412, "clients": {"aa": {}}}})
+    h = Hostapd(bus)
+    assert h.interfaces() == ["wlan0", "wlan1"]
+    assert h.clients("wlan0") == {"aa": {}}
+    assert h.clients("wlan9") is None

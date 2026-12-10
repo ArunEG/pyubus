@@ -25,6 +25,7 @@ int conn_reconnect(Connection *c)
 	/* ubus_reconnect re-adds objects; event patterns must be sent again */
 	list_for_each_entry(l, &c->listeners, list)
 		ubus_register_event_handler(c->ctx, &l->ev, l->pattern);
+	subs_refresh(c);
 	lib_unlock();
 	c->lost = 0;
 	c->gen++;
@@ -105,6 +106,7 @@ static void conn_close_locked(Connection *c, PyObject *drop)
 		Py_XDECREF(so->callbacks);
 		sobj_free(so);
 	}
+	subs_free_all(c, drop);
 	c->lost = 0;
 	c->gen++;
 }
@@ -181,6 +183,7 @@ static PyObject *Connection_new(PyTypeObject *type, PyObject *args, PyObject *kw
 	INIT_LIST_HEAD(&c->queue);
 	INIT_LIST_HEAD(&c->listeners);
 	INIT_LIST_HEAD(&c->sobjs);
+	INIT_LIST_HEAD(&c->subs);
 	c->timeout_ms = DEFAULT_TIMEOUT_MS;
 	c->auto_reconnect = 1;
 	c->wake_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -229,6 +232,7 @@ static int Connection_traverse(Connection *c, visitproc visit, void *arg)
 {
 	struct listener *l;
 	struct server_object *so;
+	struct subscription *sub;
 
 	Py_VISIT(c->id_cache);
 	/* lists may be changing in a thread without the GIL; skipping them only
@@ -244,6 +248,13 @@ static int Connection_traverse(Connection *c, visitproc visit, void *arg)
 	}
 	list_for_each_entry(so, &c->sobjs, list) {
 		int r = so->callbacks ? visit(so->callbacks, arg) : 0;
+		if (r) {
+			pthread_mutex_unlock(&c->lock);
+			return r;
+		}
+	}
+	list_for_each_entry(sub, &c->subs, list) {
+		int r = sub->callback ? visit(sub->callback, arg) : 0;
 		if (r) {
 			pthread_mutex_unlock(&c->lock);
 			return r;
@@ -389,7 +400,7 @@ static PyMethodDef Connection_methods[] = {
 	{ "disconnect", (PyCFunction)(void (*)(void))Connection_close, METH_VARARGS | METH_KEYWORDS,
 	  "Alias of close()." },
 	{ "reconnect", (PyCFunction)Connection_reconnect, METH_NOARGS,
-	  "reconnect()\n\nReconnect now, restoring objects and listeners." },
+	  "reconnect()\n\nReconnect now, restoring objects, listeners and subscriptions." },
 	{ "call", (PyCFunction)(void (*)(void))Connection_call, METH_VARARGS | METH_KEYWORDS,
 	  "call(object, method, arguments=None, timeout=None) -> list\n\n"
 	  "Invoke a method; returns every reply as a list of dicts. timeout is in ms\n"
@@ -406,6 +417,16 @@ static PyMethodDef Connection_methods[] = {
 	  "Register callback(event, data); callbacks run inside loop()." },
 	{ "unlisten", (PyCFunction)(void (*)(void))Connection_unlisten, METH_VARARGS | METH_KEYWORDS,
 	  "unlisten(event, callback=None) -> int\n\nRemove listeners; returns how many." },
+	{ "subscribe", (PyCFunction)(void (*)(void))Connection_subscribe, METH_VARARGS | METH_KEYWORDS,
+	  "subscribe(object, callback) -> int\n\n"
+	  "Receive notifications of object (a name or a glob pattern such as 'hostapd.*'):\n"
+	  "callback(object, type, data). Objects that appear later or restart are\n"
+	  "subscribed automatically. Returns how many objects match now." },
+	{ "unsubscribe", (PyCFunction)(void (*)(void))Connection_unsubscribe, METH_VARARGS | METH_KEYWORDS,
+	  "unsubscribe(object, callback=None) -> int\n\nRemove subscriptions; returns how many." },
+	{ "notify", (PyCFunction)(void (*)(void))Connection_notify, METH_VARARGS | METH_KEYWORDS,
+	  "notify(object, type, data=None)\n\n"
+	  "Send a notification to the subscribers of an object added with add()." },
 	{ "add", (PyCFunction)(void (*)(void))Connection_add, METH_VARARGS | METH_KEYWORDS,
 	  "add(object_name, methods, *, strict=True)\n\n"
 	  "Publish an object. methods = {name: {'signature': {arg: BLOBMSG_TYPE_*},\n"

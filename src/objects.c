@@ -149,7 +149,7 @@ PyObject *Connection_remove(Connection *c, PyObject *args, PyObject *kwds)
 		}
 	}
 	if (found) {
-		queue_purge(c, NULL, found);
+		queue_purge(c, found);
 		if (c->ctx) {
 			lib_lock();
 			ubus_remove_object(c->ctx, &found->obj);

@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 from . import Connection, UbusError, UbusInvalidArgumentError, UbusNotFoundError
 
-__all__ = ["Uci", "Network", "System", "LuciRpc", "IwInfo", "on_interface"]
+__all__ = ["Uci", "Network", "System", "LuciRpc", "IwInfo", "Hostapd", "on_interface", "on_station"]
 
 _TRUE = {"1", "yes", "on", "true", "enabled"}
 _FALSE = {"0", "no", "off", "false", "disabled"}
@@ -296,6 +296,45 @@ class IwInfo:
 
     def freqlist(self, device):
         return self._call("freqlist", {"device": device}, key="results")
+
+
+class Hostapd:
+    """hostapd's per-interface objects (hostapd.<ifname>)."""
+
+    def __init__(self, bus=None):
+        self.bus = _bus(bus)
+
+    def interfaces(self):
+        """Names of the AP interfaces hostapd serves, e.g. ["wlan0", "wlan1"]."""
+        return sorted(o.split(".", 1)[1] for o in self.bus.objects("hostapd.*"))
+
+    def clients(self, ifname):
+        """{mac: info} of the stations on ifname, or None if there is no such AP."""
+        r = _optional(lambda: self.bus.call_one("hostapd." + ifname, "get_clients"))
+        return None if r is None else r.get("clients", {})
+
+
+def on_station(bus, ifname=None, connect=None, disconnect=None):
+    """Call connect(data) / disconnect(data) when a Wi-Fi client joins or leaves.
+
+    ifname: one AP interface, or None for all (including ones created later).
+    data has "address" (MAC) and "ifname"; connect data may add "vlan" and
+    "auth-alg". connect is hostapd's AP-STA-CONNECTED (handshake done),
+    disconnect its AP-STA-DISCONNECTED (any reason). Needs hostapd with ubus
+    "sta-authorized" notifications (OpenWrt 22.03+).
+
+    Returns the callback, for bus.unsubscribe("hostapd.<ifname or *>", cb).
+    Callbacks run in bus.loop() / the bus.start() thread.
+    """
+
+    def notification(obj, kind, data):
+        if kind == "sta-authorized" and connect:
+            connect(data)
+        elif kind == "disassoc" and disconnect:
+            disconnect(data)
+
+    bus.subscribe("hostapd." + ifname if ifname else "hostapd.*", notification)
+    return notification
 
 
 def on_interface(bus, name, up=None, down=None):

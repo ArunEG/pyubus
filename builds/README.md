@@ -31,8 +31,8 @@ Any directory on `PYTHONPATH` works too. The folder holds the compiled
 ## Option 2: install the package
 
 ```sh
-scp openwrt-24.10/x86_64/python3-pyubus_2.1.0-r1_x86_64.ipk root@router:/tmp/
-ssh root@router opkg install /tmp/python3-pyubus_2.1.0-r1_x86_64.ipk
+scp openwrt-24.10/x86_64/python3-pyubus_2.2.0-r1_x86_64.ipk root@router:/tmp/
+ssh root@router opkg install /tmp/python3-pyubus_2.2.0-r1_x86_64.ipk
 ```
 
 This also installs the `pyubus` command and pulls in `libubus`, `libubox` and
