@@ -1,7 +1,17 @@
 # Changelog
 
-## Unreleased
+## 2.1.0 (2026-12-10)
 
+### Added
+
+- `pyubus.openwrt`: helpers for standard OpenWrt objects ([docs/openwrt.md](docs/openwrt.md)):
+  - `Uci`: get (with `get_int` / `get_bool`), sections, `find()` with exact AND matching, set,
+    add, delete, list options, changes, revert, `commit(reload=False)` and `batch()`.
+    `commit()` defaults to the `uci` command's behaviour (no service reload); `reload=True`
+    commits through rpcd, which makes procd reload the services tied to the config.
+  - `Network` (interfaces, devices, wireless), `System` (board, info), `LuciRpc`, `IwInfo`,
+    `on_interface()`.
+  - Missing data returns `None` / a default instead of raising.
 - Documentation:
   - `docs/api.md`: full API reference
   - `docs/threading.md`: threads, connections, callbacks, reconnecting, signals

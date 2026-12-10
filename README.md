@@ -28,6 +28,7 @@ keeps working.
 | | |
 |---|---|
 | [docs/api.md](docs/api.md) | Full API reference: every method, exceptions, data conversion, CLI |
+| [docs/openwrt.md](docs/openwrt.md) | `pyubus.openwrt`: UCI, network, system, luci-rpc and iwinfo helpers |
 | [docs/threading.md](docs/threading.md) | Threads, connections, callbacks, reconnecting, signals |
 | [docs/migration.md](docs/migration.md) | Moving from `ubus` subprocess calls or from python3-ubus |
 | [docs/releasing.md](docs/releasing.md) | Building, testing, OpenWrt package, release checklist |
@@ -89,6 +90,22 @@ ubus.listen(("my.event", callback))
 ubus.loop(1000)
 ubus.disconnect()
 ```
+
+### OpenWrt helpers
+
+```python
+from pyubus.openwrt import Uci, Network, System
+
+uci = Uci(bus)
+uci.get_int("network", "lan", "mtu", 1500)
+for name, _ in uci.find("dhcp", "host", tag="guest"):   # exact match, unlike rpcd "match"
+    uci.delete("dhcp", name)
+uci.commit("dhcp")                  # like `uci commit`; reload=True also reloads dnsmasq
+Network(bus).interfaces()["wan"]["up"]
+System(bus).board()["model"]
+```
+
+See [docs/openwrt.md](docs/openwrt.md).
 
 ### Command line
 

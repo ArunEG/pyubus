@@ -51,7 +51,7 @@ from ._ubus import (  # noqa: F401
     UbusTimeoutError,
 )
 
-__version__ = "2.0.1"
+__version__ = "2.1.0"
 
 
 class Connection(_ubus.Connection):
