@@ -23,7 +23,7 @@ for src in json-c libubox ubus; do          # in this order; unpacked sources
 done
 
 cd pyubus
-UBUS_PREFIX=$P python3 setup.py build_ext -i      # pyubus/_ubus*.so next to the sources
+UBUS_PREFIX=$P python3 setup.py build_ext -i      # builds src/*.c into pyubus/_ubus*.so
 export LD_LIBRARY_PATH=$P/lib
 ```
 
